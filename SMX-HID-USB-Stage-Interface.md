@@ -2,60 +2,86 @@
 
 This section of the wiki is going to attempt to document and explain how the SMX Stage hardware interacts through the USB/HID interface.
 
-## How to Send/Receive from the HID Interface
+## Send/Receive to/from the HID Interface
 
 Firstly, in my experience, the SMX Interface does not support `featureReport`s in any HID implementations I have tested, which includes [Web HIDDevice](https://developer.mozilla.org/en-US/docs/Web/API/HIDDevice) and [hidapi](https://github.com/libusb/hidapi/blob/c2ffb03ef6f4cfc5de005adb6d37aa45cbd7d68b/windows/hid.c#L98). 
 
-### HIDDevice
-For `HIDDevice`, I had to use the `sendReport()` function to send data, and the `inputReport` event to receive data.
+### Packet Size
+The StepManiaX HID Interface deals in packet sizes of 64 bytes. Depending on the library you are using to communicate,
+you might have to adjust your packet data slightly. Here I will describe two libraries that I have used and the slight differences between them.
 
-When using `HIDDevice.sendReport()`, it takes in 2 arguments: `reportId`, and `data`.
-When talking to the SMX Interface you must always use a `reportId` of `5` as this is the report ID that it listens on. 
-For the data, you can only send a maximum of 63 8-bit bytes of data plus the `reportID` which will come out to a 64 byte packet. 
+### HIDDevice ([Javascript](https://developer.mozilla.org/en-US/docs/Web/API/WebHID_API))
 
-When reading data from the `inputReport` events, you will see data coming in on two different `reportID`s.
+#### sendReport()
 
-reportID = 3: This is the stage input data that constantly gets sent from the stage.  
-reportID = 6: This contains responses to any queries sent to the stage. 
+The HIDDevice library has a function called [sendReport()](https://developer.mozilla.org/en-US/docs/Web/API/HIDDevice/sendReport) which takes in two arguments. 
 
-As with the sent data, read in data will be 64 byte packets. 1 byte for the report ID, and 63 bytes for the data.
+- reportId: The report ID you are sending to. (For communicating with the SMX Stages, this is *always* 5).
+- data: The data in bytes.
 
-### hidapi
-For `hidapi`, I had to simply use the `write` and `read` functions to send data and receive data respectively.
+Since this function takes in the report ID as an argument, your data must then always be 63 bytes. If you have less then that, you must
+pad the data with 0s. 
 
-Since the `write` function for `hidapi` only takes in a single argument (data), we prepend the `reportID` of 5 to every 64 byte packet we send down the line.
+#### inputReport
 
-Similarly to `HIDDevice`, the `read` function will return 64 byte packets with the `reportID` as the first byte. 
+Similarly, to read data you must hook into the [inputReport](https://developer.mozilla.org/en-US/docs/Web/API/HIDDevice/inputreport_event) event callback. 
+
+This callback will return an [HIDInputReportEvent](https://developer.mozilla.org/en-US/docs/Web/API/HIDInputReportEvent) object which contains the following properties:
+
+- data: The data received (this will be 63 bytes of data).
+- device: The device descriptor that sent the data.
+- reportId: The report ID that this data was sent on. (For communicating with the SMX Stages this is *always* 3 or 6).
+
+
+### hidapi ([python](https://github.com/trezor/cython-hidapi))
+
+#### write()
+
+For hidapi, the [write()](https://github.com/trezor/cython-hidapi/blob/master/hid.pyx#L171) function simply takes in
+a list of data. As mentioned above, this must be a maximum of 64 bytes, but compared to the HIDDevice implementation, you must prepend
+the report ID to the first byte of your data. `[5, ..., data, ...]`. Similarly, the packets must always be 64 bytes so you will pad
+the list with 0's if you do not have enough data to make a full packet.
+
+#### read()
+
+The [read()](https://github.com/trezor/cython-hidapi/blob/master/hid.pyx#L206C5-L206C53) function takes in two arguments.
+
+- max_length: The maximum number of bytes to read in at one time. (For communicating with the SMX Stages, this should *always* be 64)
+- timeout_ms: The time in milliseconds to time out. (I don't actually use this, but it could be useful).
+
+Similarly this will return 64 bytes of data with the report ID as the first byte, and the next 63 bytes will be the data sent.
 
 ## SMX Interface Packet Format
 
-As mentioned above, the interface deals strictly in 64 8-bit byte packets, with the first byte being the report ID for both input and output. The data must always be 64 bytes, so it must be padded with `0`'s if the data being sent is smaller than 64 bytes. 
+As mentioned above, the interface deals strictly in 64 byte packets, with the first byte being the report ID for both input and output. The data must always be 64 bytes, so it must be padded with 0's if the data being sent is smaller than 64 bytes. 
 
-### Endienness
+### Endianness
 Please Note: The SMX Stage sends and receives data in `LittleEndian` mode for all of its communication.
 
 ### Special Packet Flags
 We will see below that the packets use these flags to signify what type of packet we are sending or receiving. 
 
-- 0x4: Start of Command
 - 0x1: End of Command
 - 0x2: Host Command Finished
+- 0x4: Start of Command
 - 0x7: Acknowledgement
 
-### Send (ReportID 5) and Receive (ReportID 6) Packet format
+### Send (ReportID 5) Packet Format
+
+#### Single Packet
 
 Let's look at a device info packet request. which only consists of a single packet.
 
 The packet is split into the following sections:
 ```
-[ 5, 5, 1, 105, 0, ..., 0]
-|__|__|__|____|__________|
-|  |  |  |    |
-|  |  |  |    |___________ 5. Data/Padding bytes
-|  |  |  |________________ 4. Device Info Command. 105 = ASCII value for "i"
-|  |  |___________________ 3. The size of the total data in this particular packet
-|  |______________________ 2. The packet flag byte for this packet. 0x4 (Start of Command) | 0x1 (End of Command)
-|_________________________ 1. The report ID for the packet
+[5, 5, 1, 105, 0, ..., 0]
+|_|__|__|____|__________|
+| |  |  |    |
+| |  |  |    |___________ 5. Data/Padding bytes
+| |  |  |________________ 4. Device Info Command. 105 = ASCII value for "i"
+| |  |___________________ 3. The size of the total data in this particular packet
+| |______________________ 2. The packet flag byte for this packet. 0x4 (Start of Command) | 0x1 (End of Command)
+|________________________ 1. The report ID for the packet
 ```
 1. Report ID: On sends, this will *always* be 5. On receives, this will either be 3 or 6.
 2. Packet Flag: This flag defines what kind of packet this is. 
@@ -63,87 +89,98 @@ The packet is split into the following sections:
 4. Command: The actual command we are sending.
 5. Data/Padding: Either the data we are sending, or padding with 0's.
 
-Now let's look at a multi packet request so we can dive into what the `Packet Flag`s mean. 
+#### Multi Packet
+
+Now let's look at a multi packet request so we can dive into what the Packet Flags mean. 
 
 Let's look at a WriteConfigV5 command:
 ```
 Packet 1
-[ 5, 4, 61, 87, ...]
-|__|__|___|___|____|
-|  |  |   |   |    
-|  |  |   |   |_____ 5. Data Bytes
-|  |  |   |_________ 4. Write Config Command. 87 = ASCII value for "W"
-|  |  |_____________ 3. The size of the total data in this particular packet (1 byte for command + 60 bytes for data)
-|  |________________ 2. The packet flag byte for this packet. 0x4 (Start of Command)
-|___________________ 1. The report ID for the packet
+[5, 4, 61, 87, ...]
+|_|__|___|___|____|
+| |  |   |   |    
+| |  |   |   |_____ 5. Data Bytes
+| |  |   |_________ 4. Write Config Command. 87 = ASCII value for "W"
+| |  |_____________ 3. The size of the total data in this particular packet (1 byte for command + 60 bytes for data)
+| |________________ 2. The packet flag byte for this packet. 0x4 (Start of Command)
+|__________________ 1. The report ID for the packet
 
 Packet 2 to N
-[ 5, 0, 61, ...]
-|__|__|___|____|
-|  |  |   |
-|  |  |   |_____ 4. Data Bytes
-|  |  |_________ 3. The size of the total data in this particular packet (61 bytes of data)
-|  |____________ 2. The packet flag byte for this packet. 0x0 (Absence of packet flag. Just Data)
-|_______________ 1. The report ID for the packet
+[5, 0, 61, ...]
+|_|__|___|____|
+| |  |   |
+| |  |   |_____ 4. Data Bytes
+| |  |_________ 3. The size of the total data in this particular packet (61 bytes of data)
+| |____________ 2. The packet flag byte for this packet. 0x0 (Absence of packet flag. Just Data)
+|______________ 1. The report ID for the packet
 
 Last Packet
-[ 5, 1, 2, ...]
-|__|__|___|____|
-|  |  |   |
-|  |  |   |_____ 4. Data/Padding Bytes
-|  |  |_________ 3. The size of the total data in this particular packet (2 bytes of data, the rest would be padding)
-|  |____________ 2. The packet flag byte for this packet. 0x1 (End of Command)
-|_______________ 1. The report ID for the packet
+[5, 1, 8, ...]
+|_|__|__|____|
+| |  |  |
+| |  |  |_____ 4. Data/Padding Bytes
+| |  |________ 3. The size of the total data in this particular packet (8 bytes of data, the rest would be padding)
+| |___________ 2. The packet flag byte for this packet. 0x1 (End of Command)
+|_____________ 1. The report ID for the packet
 ```
 
-The data we read back from the SMX Interface is formatted in the same way when we are looking at data coming in on `Report ID` 6.
+### Receive (ReportID 6) Packet Format
 
-There are 2 special flags that can be found on Report ID 6: Command Finished, and Acknowledgement
+The data we read back from the SMX Interface with report ID 6 is formatted in the same way as the data we send for single and multi packet
+data.
+
+The only major differences would be the 2 special flags that can be found in these packets: Command Finished, and Acknowledgement.
+
+#### Command Finished
 
 The Command finished flag (0x2) can be added to the flag of any incoming packet (as far as I can tell). This lets us know that a command we wrote to the device has finished executing, and it's safe to start writing another.
 
 ```
 [6, 6, 61, ...]
-|__|__|___|____|
-|  |  |   |
-|  |  |   |_____ 4. Data/Padding Bytes
-|  |  |_________ 3. The size of the total data in this particular packet
-|  |____________ 2. The packet flag byte for this packet. 0x4 (Start of Command) | 0x2 (Host Command Finished)
-|_______________ 1. The report ID for the packet
+|_|__|___|____|
+| |  |   |
+| |  |   |_____ 4. Data/Padding Bytes
+| |  |_________ 3. The size of the total data in this particular packet
+| |____________ 2. The packet flag byte for this packet. 0x4 (Start of Command) | 0x2 (Host Command Finished)
+|______________ 1. The report ID for the packet
 ```
 
-The Acknowledgement packet is simply the number 7, with no data. This command tells us that the interface has acknowledged a command we have sent. This is typically the response we see when we send a command that we don't expect to receive data back for.
+#### Acknowledgement
+
+The Acknowledgement packet is simply a flag set to 0x7, with no extra data. This isn't necessarily called acknowledgement in the source data, but it's effectively a combination of 0x1 (Start of Command) | 0x2 (Host Command Finished) | 0x4 (End of Command).
+
+This command tells us that the interface has acknowledged a command we have sent, and that we are free to send another. This is typically the response we see when we send a command that we don't expect to receive data back for.
 
 ```
 Acknowledgement Packet
 [6, 7, ...]
-|__|__|___|
-|  |  |
-|  |  |____ 3. All 0's
-|  |_______ 2. The packet flag byte for this packet. 0x7 (Acknowledgement)
+|_|__|____|
+| |  |
+| |  |_____ 3. All 0's
+| |________ 2. The packet flag byte for this packet. 0x7 (Acknowledgement)
 |__________ 1. The report ID for the packet
 ```
 
-### Receive (ReportID 3) Packet format
+### Receive (ReportID 3) Packet Format
 
-Report ID 3 will consistently get data sent to it from the SMX Interface. This data consists of a 16-bit LittleEndian encoded bit mask.
+Report ID 3 will consistently have data sent to it from the SMX Interface at a regular interval. This data consists of a 16-Bit LittleEndian encoded bit mask.
 
 This is what we would receive if `up` and `down` were currently activated.
 ```
-[ 3, 130, 0]
-|__|____|___|
-|  |    |
-|  |    |____ 3. The first byte
-|  |_________ 2. The second byte
-|____________ 1. The report ID for the packet
+[3, 130, 0]
+|_|____|__|
+| |    |
+| |    |___ 3. The first byte
+| |________ 2. The second byte
+|__________ 1. The report ID for the packet
 ```
 
-To read this data, we first take the 2 given bytes and combine them into LittleEndian mode.
+To read this data, we first take the 2 given bytes and combine them (taking into account the endianness).
 
 ```
 130 = 10000010
   0 = 00000000
-Combined = 0 130 = 00000000 10000010
+Combined = 00000000 10000010
 ```
 
 From there, we simply use a bitmask to determine which panel is currently activated. 
@@ -159,10 +196,10 @@ The bitmasks for the 9 panels are as follows:
 - 0x080: Down
 - 0x100: Down Right
 
-Or in another way:
+Or in another way (The X's are unimportant/unused bits):
 
 ```
-0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0
+X X X X X X X 0 1 0 0 0 0 0 1 0
               | | | | | | | | |_ Up Left
               | | | | | | | |___ Up
               | | | | | | |_____ Up Right
