@@ -54,7 +54,11 @@ This callback will return an [HIDInputReportEvent](https://developer.mozilla.org
 
 For hidapi, the [write()](https://github.com/trezor/cython-hidapi/blob/master/hid.pyx#L171) function simply takes in
 a list of data. As mentioned above, this must be a maximum of 64 bytes, but compared to the HIDDevice implementation, you must prepend
-the report ID to the first byte of your data. `[5, ..., data, ...]`. Similarly, the packets must always be 64 bytes so you will pad
+the report ID to the first byte of your data. 
+```
+[5, ..., data, ...]
+```
+Similarly, the packets must always be 64 bytes so you will pad
 the list with 0's if you do not have enough data to make a full packet.
 
 #### read()
