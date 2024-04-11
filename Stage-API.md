@@ -1,1 +1,0 @@
-[Device Info](./Stage-Api/Device-Info)
