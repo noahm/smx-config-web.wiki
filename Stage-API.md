@@ -1,1 +1,1 @@
-[Device Info](./Device-Info)
+[Device Info](./Stage-Api/Device-Info)
