@@ -2,6 +2,21 @@
 
 This section of the wiki is going to attempt to document and explain how the SMX Stage hardware interacts through the USB/HID interface.
 
+## StepManiaX USB Descriptors/Info
+
+The Stage MCU (Master Control Unit) is the device that communicates between the game/computer and the stage circuit boards. This device seems to be a form of [Arduino Micro](https://docs.arduino.cc/hardware/micro/) (if anyone has any more specifics on this please let me know), with connects to the computer/game through a USB Mini port. 
+
+When enumerating USB devices to find the StepManiaX MCU, you want to look for the following values:
+
+```
+vendor_id: 0x2341
+product_id: 0x8037
+product_name: StepManiaX
+```
+
+Since the SMX MCU uses the default Arduino IDs, you generally have to check the product name to make sure that you aren't
+connecting to some other Arduino device. 
+
 ## Send/Receive to/from the HID Interface
 
 Firstly, in my experience, the SMX Interface does not support `featureReport`s in any HID implementations I have tested, which includes [Web HIDDevice](https://developer.mozilla.org/en-US/docs/Web/API/HIDDevice) and [hidapi](https://github.com/libusb/hidapi/blob/c2ffb03ef6f4cfc5de005adb6d37aa45cbd7d68b/windows/hid.c#L98). 
