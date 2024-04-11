@@ -1,1 +1,1 @@
-[Device Info](./SMXDeviceInfo)
+[Device Info](./Device-Info)
